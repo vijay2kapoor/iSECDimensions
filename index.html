@@ -1,0 +1,302 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Spin the Wheel – MCQ Quiz</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root{
+      --bg:#0f172a;         /* slate-900 */
+      --panel:#111827;      /* gray-900 */
+      --accent:#22c55e;     /* green-500 */
+      --accent-2:#ef4444;   /* red-500 */
+      --text:#e5e7eb;       /* gray-200 */
+    }
+    html,body{height:100%;background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;margin:0}
+    .layout{max-width:980px;margin:auto;padding:24px}
+    header{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+    header h1{font-size:1.25rem;margin:0}
+    .card{background:var(--panel);border-radius:16px;padding:16px;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+    .grid{display:grid;grid-template-columns:340px 1fr;gap:18px}
+    .controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+    input[type="file"]{color:var(--text)}
+    button{
+      background:#1f2937;border:1px solid #334155;color:var(--text);
+      padding:10px 14px;border-radius:10px;cursor:pointer;transition:.2s;
+    }
+    button.primary{background:#2563eb;border-color:#1d4ed8}
+    button:disabled{opacity:.6;cursor:not-allowed}
+
+    /* Wheel */
+    .wheel-wrap{display:flex;align-items:center;justify-content:center;position:relative}
+    #wheel{
+      width:300px;height:300px;border-radius:50%;
+      background:conic-gradient(
+        #fca5a5 0deg 30deg,#fdba74 30deg 60deg,#fde68a 60deg 90deg,#a7f3d0 90deg 120deg,
+        #93c5fd 120deg 150deg,#c4b5fd 150deg 180deg,#f0abfc 180deg 210deg,#f9a8d4 210deg 240deg,
+        #bbf7d0 240deg 270deg,#bfdbfe 270deg 300deg,#ddd6fe 300deg 330deg,#fecdd3 330deg 360deg
+      );
+      box-shadow:0 8px 30px rgba(0,0,0,.45);
+      transition:transform 3.2s cubic-bezier(.22,.61,.36,1);
+      display:grid;place-items:center;
+    }
+    .pointer{
+      position:absolute;top:-8px;left:50%;transform:translateX(-50%);
+      width:0;height:0;border-left:10px solid transparent;border-right:10px solid transparent;
+      border-bottom:18px solid var(--accent);filter:drop-shadow(0 2px 2px rgba(0,0,0,.5))
+    }
+    .wheel-label{font-weight:600;opacity:.85}
+
+    /* Question */
+    .question{margin-top:6px}
+    .q-text{font-size:1.1rem;margin-bottom:10px}
+    .options{display:grid;gap:8px}
+    .option{
+      background:#0b1220;border:1px solid #243141;border-radius:12px;padding:10px 12px;
+      cursor:pointer;transition:.2s;display:flex;align-items:flex-start;gap:10px
+    }
+    .option:hover{border-color:#3b82f6;background:#0e1626}
+    .badge{min-width:26px;height:26px;border-radius:8px;background:#1f2937;color:#93c5fd;
+      display:grid;place-items:center;font-weight:700}
+    .result{margin-top:10px;padding:10px;border-radius:12px;display:none}
+    .result.ok{background:#052e1f;border:1px solid #14532d;color:#86efac}
+    .result.bad{background:#330b0b;border:1px solid #7f1d1d;color:#fecaca}
+    .explain{opacity:.9;margin-top:6px}
+    .status{margin-top:8px;opacity:.8}
+
+    /* Footer / progress */
+    .footer{margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    .progress{flex:1;height:12px;background:#0b1220;border:1px solid #243141;border-radius:999px;overflow:hidden}
+    .bar{height:100%;width:0;background:linear-gradient(90deg,#22c55e,#3b82f6)}
+    .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <header>
+      <h1>Spin the Wheel – MCQ</h1>
+      <div class="status" id="status">Load a JSON file to begin.</div>
+    </header>
+
+    <div class="grid">
+      <!-- LEFT: Wheel & controls -->
+      <div class="card">
+        <div class="controls">
+          <input type="file" id="fileInput" accept=".json" />
+          <button id="loadBtn">Load JSON</button>
+          <button id="spinBtn" class="primary" disabled>🎡 Spin</button>
+          <button id="resetBtn" disabled>Reset</button>
+        </div>
+
+        <div class="wheel-wrap" aria-label="Spin wheel">
+          <div class="pointer" aria-hidden="true"></div>
+          <div id="wheel" role="img" aria-label="Wheel of fortune">
+            <div class="wheel-label">Spin!</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: Question panel -->
+      <div class="card">
+        <div class="question" id="questionPanel" aria-live="polite">
+          <div class="q-text" id="qText">No question yet.</div>
+          <div class="options" id="options"></div>
+          <div class="result" id="result"></div>
+          <div class="footer">
+            <div class="progress"><div class="bar" id="bar"></div></div>
+            <div id="counter">0/0 answered</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // -------- State --------
+  let questions = [];           // loaded MCQs
+  let remaining = [];           // indices not yet asked
+  let answered = 0;
+  let spinning = false;
+
+  // -------- Elements --------
+  const fileInput = document.getElementById('fileInput');
+  const loadBtn   = document.getElementById('loadBtn');
+  const spinBtn   = document.getElementById('spinBtn');
+  const resetBtn  = document.getElementById('resetBtn');
+  const wheel     = document.getElementById('wheel');
+
+  const status    = document.getElementById('status');
+  const qText     = document.getElementById('qText');
+  const optionsEl = document.getElementById('options');
+  const resultEl  = document.getElementById('result');
+  const bar       = document.getElementById('bar');
+  const counter   = document.getElementById('counter');
+
+  // -------- Helpers --------
+  function updateProgress(){
+    const total = questions.length;
+    const done = answered;
+    const pct = total ? Math.round((done/total)*100) : 0;
+    bar.style.width = pct + '%';
+    counter.textContent = `${done}/${total} answered`;
+  }
+
+  function resetQuiz(){
+    answered = 0;
+    remaining = questions.map((_,i)=>i);
+    qText.textContent = 'Press “Spin” to get a question.';
+    optionsEl.innerHTML = '';
+    hideResult();
+    updateProgress();
+    spinBtn.disabled = questions.length === 0;
+    resetBtn.disabled = questions.length === 0;
+  }
+
+  function showStatus(msg){ status.textContent = msg; }
+
+  function shuffle(arr){
+    for (let i = arr.length-1; i>0; i--){
+      const j = Math.floor(Math.random()*(i+1));
+      [arr[i],arr[j]] = [arr[j],arr[i]];
+    }
+    return arr;
+  }
+
+  function normalizeQuestion(q){
+    // Accept both {answer: number} and {answer: "exact option text"}
+    const hasIndex = typeof q.answer === 'number';
+    const idx = hasIndex ? q.answer : q.options.findIndex(o => String(o).trim() === String(q.answer).trim());
+    return { ...q, answerIndex: idx };
+  }
+
+  // -------- Load JSON --------
+  function loadFromFile(){
+    const file = fileInput.files?.[0];
+    if(!file){ showStatus('Please choose a .json file.'); return; }
+    const reader = new FileReader();
+    reader.onload = e => {
+      try{
+        const data = JSON.parse(e.target.result);
+        if(!Array.isArray(data)) throw new Error('JSON must be an array of question objects.');
+        questions = data.map(normalizeQuestion);
+        questions.forEach((q,i)=>{
+          if(!q.question || !Array.isArray(q.options) || q.options.length < 2){
+            throw new Error(`Invalid question at index ${i}.`);
+          }
+        });
+        showStatus(`Loaded ${questions.length} questions.`);
+        resetQuiz();
+      }catch(err){
+        showStatus('Invalid JSON: ' + err.message);
+        questions = [];
+        resetQuiz();
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  // -------- Wheel Spin --------
+  function spin(){
+    if(spinning || remaining.length === 0){ return; }
+    spinning = true;
+    hideResult();
+
+    // Pick a random final rotation and a random question index
+    const fullTurns = 5 + Math.floor(Math.random()*4); // 5–8 full spins
+    const finalDeg  = 360*fullTurns + Math.floor(Math.random()*360);
+    wheel.style.transform = `rotate(${finalDeg}deg)`;
+
+    // When the transition ends, show question
+    const onEnd = () => {
+      wheel.removeEventListener('transitionend', onEnd);
+      spinning = false;
+      showNextQuestion();
+    };
+    wheel.addEventListener('transitionend', onEnd, { once:true });
+  }
+
+  function showNextQuestion(){
+    if(remaining.length === 0){
+      qText.textContent = 'All questions completed. Click Reset to replay.';
+      optionsEl.innerHTML = '';
+      return;
+    }
+    shuffle(remaining); // random order
+    const idx = remaining.pop();
+    const q   = questions[idx];
+
+    qText.textContent = q.question + (q.category ? `  (${q.category})` : '');
+    optionsEl.innerHTML = '';
+    hideResult();
+
+    q.options.forEach((opt, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'option';
+      btn.setAttribute('type', 'button');
+      btn.innerHTML = `
+        <span class="badge">${String.fromCharCode(65+i)}</span>
+        <span>${opt}</span>
+      `;
+      btn.addEventListener('click', () => checkAnswer(q, i));
+      optionsEl.appendChild(btn);
+    });
+  }
+
+  function hideResult(){
+    resultEl.style.display = 'none';
+    resultEl.className = 'result';
+    resultEl.textContent = '';
+  }
+
+  function checkAnswer(q, chosenIdx){
+    answered++;
+    updateProgress();
+
+    const isCorrect = chosenIdx === q.answerIndex;
+    resultEl.style.display = 'block';
+    resultEl.className = 'result ' + (isCorrect ? 'ok' : 'bad');
+    resultEl.innerHTML = isCorrect
+      ? '✅ Correct!' + (q.explanation ? `<div class="explain">${q.explanation}</div>` : '')
+      : '❌ Wrong.' + (
+          q.answerIndex >= 0
+            ? `<div class="explain">Correct answer: <strong>${String.fromCharCode(65+q.answerIndex)}</strong> – ${q.options[q.answerIndex]}${q.explanation ? `<br>${q.explanation}`:''}</div>`
+            : (q.explanation ? `<div class="explain">${q.explanation}</div>` : '')
+        );
+
+    // Disable options after choosing
+    [...optionsEl.children].forEach(el => el.disabled = true);
+
+    // Re-enable spinning if more questions remain
+    spinBtn.disabled = remaining.length === 0;
+    if(remaining.length === 0){ showStatus('Completed! Click Reset to replay.'); }
+  }
+
+  // -------- Wire up --------
+  loadBtn.addEventListener('click', loadFromFile);
+  spinBtn.addEventListener('click', spin);
+  resetBtn.addEventListener('click', resetQuiz);
+
+  // Keyboard accessibility: Enter on wheel to spin
+  wheel.tabIndex = 0;
+  wheel.addEventListener('keydown', (e) => {
+    if(e.key === 'Enter' && !spinBtn.disabled){ spin(); }
+  });
+
+  // Optional: support ?src=URL to auto-load JSON via fetch (SharePoint/OneDrive)
+  const params = new URLSearchParams(location.search);
+  const src = params.get('src');
+  if(src){
+    fetch(src).then(r=>r.json()).then(data=>{
+      questions = data.map(normalizeQuestion);
+      showStatus(`Loaded ${questions.length} questions from ${src}`);
+      resetQuiz();
+    }).catch(err=>{
+      showStatus('Failed to load JSON from URL: ' + err.message);
+    });
+  }
+})();
+</script>
+</body>
+</html>
